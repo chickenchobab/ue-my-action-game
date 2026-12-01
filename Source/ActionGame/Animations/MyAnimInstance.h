@@ -152,6 +152,9 @@ public:
 	bool bIsRunning = false;
 	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
 	bool bHasRootMotion = false;
+	// 블렌드아웃 중인 몽타주도 포함한다. 블렌드아웃 시작 시 루트 모션은 이미 해제된다
+	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
+	bool bIsAnyMontagePlaying = false;
 
 	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
 	float PivotAngle = 0.0f;

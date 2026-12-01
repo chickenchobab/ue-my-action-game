@@ -89,6 +89,8 @@ void UMyAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	bIsRunning = Character->IsSprintActive();
 	// HasAnyRootMotion()은 Root Motion Source만 검사하므로 몽타주 루트 모션도 별도로 포함한다.
 	bHasRootMotion = Character->IsPlayingRootMotion() || Character->HasAnyRootMotion();
+	// MontageInstances는 게임 스레드 데이터이므로 여기에서 캐시한다
+	bIsAnyMontagePlaying = IsAnyMontagePlaying();
 }
 
 void UMyAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
@@ -283,7 +285,8 @@ bool UMyAnimInstance::CanEnterPivot() const
 		return false;
 	}
 
-	if (bHasRootMotion)
+	// 몽타주 중에는 Locomotion 상태 머신이 갱신되지 않아 Pivot 상태에 진입할 수 없다
+	if (bHasRootMotion || bIsAnyMontagePlaying)
 	{
 		return false;
 	}
@@ -305,7 +308,8 @@ bool UMyAnimInstance::ShouldExitPivot() const
 		return true;
 	}
 
-	if (!bHasAcceleration || bHasRootMotion)
+	// 몽타주가 끝나면 상태 머신이 재초기화되어 Pivot 상태로 돌아올 수 없으므로 함께 이탈한다
+	if (!bHasAcceleration || bHasRootMotion || bIsAnyMontagePlaying)
 	{
 		return true;
 	}
