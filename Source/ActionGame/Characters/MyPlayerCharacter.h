@@ -129,6 +129,7 @@ public:
 protected:
 
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 	virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode) override;
 	virtual void OnJumped_Implementation() override;
@@ -201,6 +202,7 @@ private:
 
 	void SetupTraversalCamera(float TraversalTopHeightOffset);
 	void RestoreTraversalCamera();
+	void ApplyCameraTargetOffset();
 
 	FORCEINLINE void RestoreTraversalCollision();
 	FORCEINLINE void RestoreTraversalPhysics();
@@ -219,6 +221,10 @@ private:
 	TArray<TWeakObjectPtr<AActor>> TraversalIgnoredActors;
 
 	FVector DefaultCameraBoomTargetOffset = FVector::ZeroVector;
+	FVector TraversalCameraTargetOffset = FVector::ZeroVector;
+	float LandingCameraOffsetZ = 0.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
+	float LandingCameraRecoverySpeed = 8.0f;
 	bool bTraversalCameraActive = false;
 
 	// 입력 점프로 떠 있는 동안 true. 착지하거나 낙하가 아닌 이동 모드로 바뀌면 false

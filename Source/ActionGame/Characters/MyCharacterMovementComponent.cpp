@@ -4,6 +4,7 @@
 #include "Characters/MyCharacterMovementComponent.h"
 #include "Characters/MyCharacter.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 
 UMyCharacterMovementComponent::UMyCharacterMovementComponent(const FObjectInitializer& ObjectInitializer)
@@ -11,6 +12,190 @@ UMyCharacterMovementComponent::UMyCharacterMovementComponent(const FObjectInitia
 {
 }
 
+void UMyCharacterMovementComponent::EnableAdaptiveCapsule()
+{
+	const UCapsuleComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
+	const USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	if (!Capsule || !Mesh)
+	{
+		return;
+	}
+
+	StandingCapsuleHalfHeight = Capsule->GetUnscaledCapsuleHalfHeight();
+	StandingMeshRelativeLocation = Mesh->GetRelativeLocation();
+	const float ScaledFallingHeight = 2.0f * FallingCapsuleHalfHeight * Capsule->GetShapeScale();
+	bAdaptiveCapsuleEnabled = FallingCapsuleHalfHeight >= Capsule->GetUnscaledCapsuleRadius()
+		&& FallingCapsuleHalfHeight < StandingCapsuleHalfHeight
+		&& ScaledFallingHeight < GetMaxJumpHeight();
+
+	if (!bAdaptiveCapsuleEnabled)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Traversal capsule size is incompatible with the jump/hang boundary"));
+		return;
+	}
+
+	ApplyAdaptiveCapsuleState();
+}
+
+void UMyCharacterMovementComponent::SetTraversalCapsuleActive(bool bActive)
+{
+	bTraversalCapsuleActive = bActive;
+	ApplyAdaptiveCapsuleState();
+}
+
+float UMyCharacterMovementComponent::GetStandingCapsuleHalfHeight() const
+{
+	const UCapsuleComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
+	return Capsule && bAdaptiveCapsuleEnabled
+		? StandingCapsuleHalfHeight * Capsule->GetShapeScale()
+		: (Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 0.0f);
+}
+
+bool UMyCharacterMovementComponent::IsUsingCompactCapsule() const
+{
+	const UCapsuleComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
+	return Capsule && bAdaptiveCapsuleEnabled
+		&& Capsule->GetUnscaledCapsuleHalfHeight() < StandingCapsuleHalfHeight - KINDA_SMALL_NUMBER;
+}
+
+void UMyCharacterMovementComponent::ApplyAdaptiveCapsuleState()
+{
+	if (!bAdaptiveCapsuleEnabled || !CharacterOwner)
+	{
+		return;
+	}
+
+	UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	const bool bNeedsCompactCapsule = IsFalling() || IsClimbing() || bTraversalCapsuleActive;
+	if (bNeedsCompactCapsule)
+	{
+		bPendingStandingCapsuleRestore = false;
+		if (!FMath::IsNearlyEqual(Capsule->GetUnscaledCapsuleHalfHeight(), FallingCapsuleHalfHeight))
+		{
+			Capsule->SetCapsuleHalfHeight(FallingCapsuleHalfHeight, true);
+			bForceNextFloorCheck = true;
+		}
+
+		if (!IsFalling())
+		{
+			SetFallingMeshOffset(0.0f);
+		}
+		return;
+	}
+
+	bPendingStandingCapsuleRestore = !TryRestoreStandingCapsule();
+	if (bPendingStandingCapsuleRestore)
+	{
+		SetFallingMeshOffset((StandingCapsuleHalfHeight - Capsule->GetUnscaledCapsuleHalfHeight()) * Capsule->GetShapeScale());
+	}
+}
+
+bool UMyCharacterMovementComponent::TryRestoreStandingCapsule()
+{
+	UCapsuleComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
+	if (!Capsule || !UpdatedComponent || !GetWorld())
+	{
+		return false;
+	}
+
+	const float CurrentHalfHeight = Capsule->GetUnscaledCapsuleHalfHeight();
+	if (FMath::IsNearlyEqual(CurrentHalfHeight, StandingCapsuleHalfHeight))
+	{
+		SetFallingMeshOffset(0.0f);
+		return true;
+	}
+
+	const float HeightDifference = (StandingCapsuleHalfHeight - CurrentHalfHeight) * Capsule->GetShapeScale();
+	const FVector OldLocation = UpdatedComponent->GetComponentLocation();
+	const FVector StandingLocation = OldLocation + FVector::UpVector * HeightDifference;
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(StandingCapsuleCheck), false, CharacterOwner);
+	FCollisionResponseParams ResponseParams;
+	InitCollisionParams(QueryParams, ResponseParams);
+	const FCollisionShape StandingShape = FCollisionShape::MakeCapsule(
+		Capsule->GetScaledCapsuleRadius(), StandingCapsuleHalfHeight * Capsule->GetShapeScale());
+	if (GetWorld()->OverlapBlockingTestByChannel(
+		StandingLocation, UpdatedComponent->GetComponentQuat(), UpdatedComponent->GetCollisionObjectType(),
+		StandingShape, QueryParams, ResponseParams))
+	{
+		return false;
+	}
+
+	// 캡슐 바닥을 유지하며 평상시 크기로 복구한다.
+	if (!UpdatedComponent->MoveComponent(StandingLocation - OldLocation, UpdatedComponent->GetComponentQuat(),
+		false, nullptr, EMoveComponentFlags::MOVECOMP_NoFlags, ETeleportType::TeleportPhysics))
+	{
+		return false;
+	}
+	Capsule->SetCapsuleHalfHeight(StandingCapsuleHalfHeight, true);
+	SetFallingMeshOffset(0.0f);
+	bForceNextFloorCheck = true;
+	PendingLandingCameraRootShift += HeightDifference;
+	return true;
+}
+
+void UMyCharacterMovementComponent::SetFallingMeshOffset(float OffsetZ)
+{
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+
+	const FVector RelativeLocation = StandingMeshRelativeLocation + FVector(0.0f, 0.0f, OffsetZ);
+	if (!Mesh->GetRelativeLocation().Equals(RelativeLocation, KINDA_SMALL_NUMBER))
+	{
+		Mesh->SetRelativeLocation(RelativeLocation);
+		CharacterOwner->CacheInitialMeshOffset(RelativeLocation, Mesh->GetRelativeRotation());
+	}
+}
+
+void UMyCharacterMovementComponent::UpdateFallingMeshOffset(const FFindFloorResult& Floor)
+{
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	const float HeightDifference = (StandingCapsuleHalfHeight - Capsule->GetUnscaledCapsuleHalfHeight()) * Capsule->GetShapeScale();
+	const float OffsetZ = Floor.IsWalkableFloor()
+		? FMath::Clamp(HeightDifference - Floor.GetDistanceToFloor(), 0.0f, HeightDifference)
+		: 0.0f;
+	SetFallingMeshOffset(OffsetZ);
+}
+
+float UMyCharacterMovementComponent::ConsumeLandingCameraRootShift()
+{
+	const float RootShift = PendingLandingCameraRootShift;
+	PendingLandingCameraRootShift = 0.0f;
+	return RootShift;
+}
+
+float UMyCharacterMovementComponent::GetFallingGroundDistance() const
+{
+	return CachedFallingFloorResult.GetDistanceToFloor();
+}
+
+void UMyCharacterMovementComponent::TickComponent(
+	float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	if (!UpdatedComponent || !CharacterOwner)
+	{
+		return;
+	}
+
+	if (IsFalling())
+	{
+		const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+		const float FloorTraceDistance = GetMaxJumpHeightWithJumpTime() + 30.0f + 1.0f;
+		ComputeFloorDist(UpdatedComponent->GetComponentLocation(), FloorTraceDistance, FloorTraceDistance,
+			CachedFallingFloorResult, Capsule->GetScaledCapsuleRadius());
+		if (bAdaptiveCapsuleEnabled)
+		{
+			UpdateFallingMeshOffset(CachedFallingFloorResult);
+		}
+	}
+	else if (bAdaptiveCapsuleEnabled && bPendingStandingCapsuleRestore && !IsClimbing() && !bTraversalCapsuleActive)
+	{
+		bPendingStandingCapsuleRestore = !TryRestoreStandingCapsule();
+	}
+}
 float UMyCharacterMovementComponent::GetMaxAcceleration() const
 {
 	if (IsClimbing())
@@ -239,6 +424,7 @@ void UMyCharacterMovementComponent::OnMovementModeChanged(EMovementMode Previous
 	}
 
 	Super::OnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
+	ApplyAdaptiveCapsuleState();
 
 	if (bEnteredFalling)
 	{

@@ -72,18 +72,7 @@ void UMyAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	MaxJumpHeight = MovementComponent->GetMaxJumpHeightWithJumpTime();
 	if (MovementMode == MOVE_Falling)
 	{
-		const float GroundRangeBase = FMath::Max(MaxJumpHeight, InitialJumpMaxHeight);
-		const float FloorTraceDistance = GroundRangeBase + GroundDistanceErrorTolerance + 1.0f;
-
-		FFindFloorResult FloorResult;
-		MovementComponent->ComputeFloorDist(
-			Location,
-			FloorTraceDistance,
-			FloorTraceDistance,
-			FloorResult,
-			Character->GetCapsuleComponent()->GetScaledCapsuleRadius());
-
-		GroundDistance = FloorResult.GetDistanceToFloor();
+		GroundDistance = MovementComponent->GetFallingGroundDistance();
 	}
 
 	bIsRunning = Character->IsSprintActive();

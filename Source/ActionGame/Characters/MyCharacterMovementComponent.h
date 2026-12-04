@@ -26,6 +26,14 @@ public:
 
 	virtual float GetMaxAcceleration() const override;
 	virtual float GetMaxSpeed() const override;
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+	void EnableAdaptiveCapsule();
+	void SetTraversalCapsuleActive(bool bActive);
+	float GetStandingCapsuleHalfHeight() const;
+	bool IsUsingCompactCapsule() const;
+	float GetFallingGroundDistance() const;
+	float ConsumeLandingCameraRootShift();
 
 	void StartClimbing(const FHitResult& WallHit, const FHitResult& LedgeHit);
 	bool IsClimbing() const;
@@ -77,13 +85,27 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character Movement: Climbing", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float MinClimbingTopNormalZ = 0.94f;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character Movement: Climbing", meta = (ClampMin = "42.0"))
+	float FallingCapsuleHalfHeight = 55.0f;
+
 private:
 
 	void PhysClimbing(float DeltaTime, int32 Iterations);
 	bool FindClimbingWall(FHitResult& OutWallHit) const;
 	bool FindClimbingLedge(const FHitResult& WallHit, FHitResult& OutLedgeHit) const;
+	void ApplyAdaptiveCapsuleState();
+	bool TryRestoreStandingCapsule();
+	void SetFallingMeshOffset(float OffsetZ);
+	void UpdateFallingMeshOffset(const FFindFloorResult& Floor);
 
 	FRotator RotationRateBeforeFalling = FRotator::ZeroRotator;
+	float StandingCapsuleHalfHeight = 0.0f;
+	FVector StandingMeshRelativeLocation = FVector::ZeroVector;
+	bool bAdaptiveCapsuleEnabled = false;
+	bool bTraversalCapsuleActive = false;
+	bool bPendingStandingCapsuleRestore = false;
+	float PendingLandingCameraRootShift = 0.0f;
+	FFindFloorResult CachedFallingFloorResult;
 	FHitResult ClimbingWallHit;
 	FHitResult ClimbingLedgeHit;
 	float ClimbingLedgeHeight = 0.0f;

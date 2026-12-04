@@ -38,6 +38,7 @@ static const FName RightHandBoneName(TEXT("hand_r"));
 AMyPlayerCharacter::AMyPlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
+	PrimaryActorTick.bCanEverTick = true;
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
 	CameraBoom->TargetArmLength = 400.0f;
@@ -57,10 +58,39 @@ void AMyPlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
+	if (UMyCharacterMovementComponent* Movement = Cast<UMyCharacterMovementComponent>(GetCharacterMovement()))
+	{
+		Movement->EnableAdaptiveCapsule();
+	}
+
 	if (CameraBoom != nullptr)
 	{
 		DefaultCameraBoomTargetOffset = CameraBoom->TargetOffset;
+		TraversalCameraTargetOffset = DefaultCameraBoomTargetOffset;
 	}
+}
+
+void AMyPlayerCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	UMyCharacterMovementComponent* Movement = Cast<UMyCharacterMovementComponent>(GetCharacterMovement());
+	const float RootShift = Movement ? Movement->ConsumeLandingCameraRootShift() : 0.0f;
+	if (RootShift > 0.0f)
+	{
+		LandingCameraOffsetZ -= RootShift;
+	}
+	else if (!FMath::IsNearlyZero(LandingCameraOffsetZ, 0.1f))
+	{
+		LandingCameraOffsetZ = FMath::FInterpTo(
+			LandingCameraOffsetZ, 0.0f, DeltaSeconds, LandingCameraRecoverySpeed);
+	}
+	else
+	{
+		LandingCameraOffsetZ = 0.0f;
+	}
+
+	ApplyCameraTargetOffset();
 }
 
 const FTargetLockContext& AMyPlayerCharacter::GetTargetLockContext() const
@@ -579,7 +609,7 @@ bool AMyPlayerCharacter::TryVault(const FHitResult& ForwardHit, const FVector& V
 	constexpr float MinTopNormalZ = 0.94f;
 	const FVector ActorLocation = GetActorLocation();
 	const float CapsuleRadius = Capsule->GetScaledCapsuleRadius();
-	const float CapsuleHalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	const float CapsuleHalfHeight = CastChecked<UMyCharacterMovementComponent>(GetCharacterMovement())->GetStandingCapsuleHalfHeight();
 
 	FCollisionQueryParams QueryParams;
 	FCollisionObjectQueryParams ObjectQueryParams;
@@ -823,6 +853,10 @@ void AMyPlayerCharacter::OnHangTraversalEnded(bool bTraversalSucceeded)
 		CachedHangTopHit = FHitResult();
 		RestoreTraversalPhysics();
 	}
+	else
+	{
+		MovementComponent->SetTraversalCapsuleActive(false);
+	}
 }
 
 void AMyPlayerCharacter::OnMantleTraversalEnded(bool bTraversalSucceeded)
@@ -968,7 +1002,7 @@ bool AMyPlayerCharacter::IsCapsuleBlockedAtLocation(const FVector& CapsuleBaseLo
 
 	constexpr float StandClearance = 2.f;
 	const float CapsuleRadius = GetCapsuleComponent()->GetScaledCapsuleRadius();
-	const float CapsuleHalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const float CapsuleHalfHeight = CastChecked<UMyCharacterMovementComponent>(GetCharacterMovement())->GetStandingCapsuleHalfHeight();
 	const FVector CapsuleCenter = CapsuleBaseLocation + FVector(0.f, 0.f, CapsuleHalfHeight + StandClearance);
 	const bool bBlocked = GetWorld()->OverlapAnyTestByObjectType(CapsuleCenter, FQuat::Identity, ObjectQueryParams,
 		FCollisionShape::MakeCapsule(CapsuleRadius, CapsuleHalfHeight), QueryParams);
@@ -1012,6 +1046,11 @@ bool AMyPlayerCharacter::DoTraverse(UAnimMontage* Montage, const FVector& Facing
 
 	AddStatusTag(MyGameplayTags::Status_Channeling);
 	SetupTraversalCamera(TraversalTopHeightOffset);
+
+	UMyCharacterMovementComponent* Movement = CastChecked<UMyCharacterMovementComponent>(GetCharacterMovement());
+	const bool bKeepCompactCapsule = TraversalWarpTarget == HangJumpWarpTarget
+		|| Movement->IsFalling() || Movement->IsClimbing() || Movement->IsUsingCompactCapsule();
+	Movement->SetTraversalCapsuleActive(bKeepCompactCapsule);
 
 	// MOVE_Walking은 수직 루트 모션을 버린다. 
 	// PhysWalking이 속도를 MoveAlongFloor로 넘기면서 중력 성분을 투영해 제거한다
@@ -1172,19 +1211,26 @@ void AMyPlayerCharacter::SetupTraversalCamera(float TraversalTopHeightOffset)
 	const float ArmOriginHeightOffset = static_cast<float>(DefaultArmOrigin.Z - GetActorLocation().Z);
 	const float RequiredPullBackDistance = FMath::Max(0.f, SafeArmOriginHeightOffset - ArmOriginHeightOffset);
 
-	CameraBoom->TargetOffset = DefaultCameraBoomTargetOffset
+	TraversalCameraTargetOffset = DefaultCameraBoomTargetOffset
 		+ RequiredPullBackDistance * ArmOriginToCameraDirection;
+	ApplyCameraTargetOffset();
 	bTraversalCameraActive = true;
 }
 
 void AMyPlayerCharacter::RestoreTraversalCamera()
 {
-	if (CameraBoom != nullptr)
-	{
-		CameraBoom->TargetOffset = DefaultCameraBoomTargetOffset;
-	}
+	TraversalCameraTargetOffset = DefaultCameraBoomTargetOffset;
+	ApplyCameraTargetOffset();
 
 	bTraversalCameraActive = false;
+}
+
+void AMyPlayerCharacter::ApplyCameraTargetOffset()
+{
+	if (CameraBoom != nullptr)
+	{
+		CameraBoom->TargetOffset = TraversalCameraTargetOffset + FVector(0.0f, 0.0f, LandingCameraOffsetZ);
+	}
 }
 
 void AMyPlayerCharacter::RestoreTraversalCollision()
@@ -1213,6 +1259,7 @@ void AMyPlayerCharacter::RestoreTraversalPhysics()
 		GetCharacterMovement()->SetDefaultMovementMode();
 	}
 
+	CastChecked<UMyCharacterMovementComponent>(GetCharacterMovement())->SetTraversalCapsuleActive(false);
 	RestoreTraversalCamera();
 }
 
