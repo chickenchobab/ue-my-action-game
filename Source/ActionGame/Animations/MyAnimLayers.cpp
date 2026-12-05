@@ -16,8 +16,27 @@
 #include "Animation/AnimCurveCompressionCodec_UniformIndexable.h"
 
 static FName DistanceCurveName(TEXT("MoveData_Distance"));
-static FName JumpHeightCurveName(TEXT("JumpData_Height"));
 static FName JumpDistanceCurveName(TEXT("JumpData_Distance"));
+
+// 시퀀스 플레이어에 시퀀스를 지정하고 처음부터 재생하게 한다
+static void ResetSequencePlayer(const FAnimNodeReference& Node, UAnimSequence* Sequence)
+{
+	if (!Sequence)
+	{
+		return;
+	}
+
+	FSequencePlayerReference SequencePlayer;
+	bool bSuccessed = false;
+	USequencePlayerLibrary::ConvertToSequencePlayerPure(Node, SequencePlayer, bSuccessed);
+	if (!bSuccessed)
+	{
+		return;
+	}
+
+	USequencePlayerLibrary::SetSequence(SequencePlayer, Sequence);
+	USequencePlayerLibrary::SetAccumulatedTime(SequencePlayer, 0.0f);
+}
 
 void UMyAnimLayers::NativeInitializeAnimation()
 {
@@ -131,6 +150,88 @@ void UMyAnimLayers::SetupTargetLockTurnInPlaceRecoveryAnim(const FAnimUpdateCont
 	USequencePlayerLibrary::SetAccumulatedTime(SequencePlayer, 0.0f);
 }
 
+void UMyAnimLayers::SetupStartAnim(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
+{
+	const bool bRun = MainAnimInstance->LocomotionState == ELocomotionState::Run;
+	const float StartAngle = MainAnimInstance->StartAngle;
+
+	// 각도 구간은 (Min, Max]이다
+	UAnimSequence* Sequence = nullptr;
+	if (StartAngle <= -135.0f)
+	{
+		Sequence = bRun ? RunStart_Left180 : WalkStart_Left180;
+	}
+	else if (StartAngle <= -45.0f)
+	{
+		Sequence = bRun ? RunStart_Left90 : WalkStart_Left90;
+	}
+	else if (StartAngle <= 45.0f)
+	{
+		Sequence = bRun ? RunStart_Fwd : WalkStart_Fwd;
+	}
+	else if (StartAngle <= 135.0f)
+	{
+		Sequence = bRun ? RunStart_Right90 : WalkStart_Right90;
+	}
+	else
+	{
+		Sequence = bRun ? RunStart_Right180 : WalkStart_Right180;
+	}
+
+	ResetSequencePlayer(Node, Sequence);
+}
+
+void UMyAnimLayers::SetupStopAnim(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
+{
+	const bool bRun = MainAnimInstance->LocomotionStateLastUpdate == ELocomotionState::Run;
+	ResetSequencePlayer(Node, bRun ? RunStop : WalkStop);
+}
+
+void UMyAnimLayers::SetupStartAnim_TargetLock(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
+{
+	const bool bRun = MainAnimInstance->LocomotionState == ELocomotionState::Run;
+
+	// 출발 직후에는 속도가 거의 0이라 월드 입력 방향을 캐릭터 기준 각도로 바꿔 쓴다
+	// 오른쪽이 양수로 BS_Walk_Locked 축과 같은 규약이다
+	const FVector& InputVector = MainAnimInstance->InputVector;
+	const float Direction = InputVector.IsNearlyZero() ? 0.0f :
+		FMath::FindDeltaAngleDegrees(MainAnimInstance->WorldRotation.Yaw, InputVector.Rotation().Yaw);
+
+	// 시계 방향 순서다
+	UAnimSequence* const WalkSequences[8] = {
+		WalkStart_TargetLock_Fwd, WalkStart_TargetLock_FwdRight45, WalkStart_TargetLock_Right90, WalkStart_TargetLock_BwdRight45,
+		WalkStart_TargetLock_Bwd, WalkStart_TargetLock_BwdLeft45, WalkStart_TargetLock_Left90, WalkStart_TargetLock_FwdLeft45 };
+	UAnimSequence* const RunSequences[8] = {
+		RunStart_TargetLock_Fwd, RunStart_TargetLock_FwdRight45, RunStart_TargetLock_Right90, RunStart_TargetLock_BwdRight45,
+		RunStart_TargetLock_Bwd, RunStart_TargetLock_BwdLeft45, RunStart_TargetLock_Left90, RunStart_TargetLock_FwdLeft45 };
+
+	// 45도 구간 중심에 가장 가까운 방향을 고른다. -4..4를 0..7로 옮기며 ±180은 Bwd로 모인다
+	const int32 SectorIndex = (FMath::RoundToInt(FRotator::NormalizeAxis(Direction) / 45.0f) + 8) % 8;
+	ResetSequencePlayer(Node, bRun ? RunSequences[SectorIndex] : WalkSequences[SectorIndex]);
+}
+
+void UMyAnimLayers::SetupStopAnim_TargetLock(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
+{
+	const bool bRun = MainAnimInstance->LocomotionStateLastUpdate == ELocomotionState::Run;
+
+	// 정지 직전의 이동 방향을 쓴다. UpdateCycleBlendSpaceAnim의 방향 계산과 같다
+	const FVector& LocalVelocity = MainAnimInstance->LocalVelocity;
+	const float Direction = LocalVelocity.IsNearlyZero() ? 0.0f :
+		FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity.Y, LocalVelocity.X));
+
+	// 시계 방향 순서다
+	UAnimSequence* const WalkSequences[8] = {
+		WalkStop_TargetLock_Fwd, WalkStop_TargetLock_FwdRight45, WalkStop_TargetLock_Right90, WalkStop_TargetLock_BwdRight45,
+		WalkStop_TargetLock_Bwd, WalkStop_TargetLock_BwdLeft45, WalkStop_TargetLock_Left90, WalkStop_TargetLock_FwdLeft45 };
+	UAnimSequence* const RunSequences[8] = {
+		RunStop_TargetLock_Fwd, RunStop_TargetLock_FwdRight45, RunStop_TargetLock_Right90, RunStop_TargetLock_BwdRight45,
+		RunStop_TargetLock_Bwd, RunStop_TargetLock_BwdLeft45, RunStop_TargetLock_Left90, RunStop_TargetLock_FwdLeft45 };
+
+	// 45도 구간 중심에 가장 가까운 방향을 고른다. -4..4를 0..7로 옮기며 ±180은 Bwd로 모인다
+	const int32 SectorIndex = (FMath::RoundToInt(FRotator::NormalizeAxis(Direction) / 45.0f) + 8) % 8;
+	ResetSequencePlayer(Node, bRun ? RunSequences[SectorIndex] : WalkSequences[SectorIndex]);
+}
+
 void UMyAnimLayers::SetupHangMoveAnim(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
 {
 	FSequenceEvaluatorReference SequenceEvaluator;
@@ -209,11 +310,14 @@ void UMyAnimLayers::SetupJumpAnim(const FAnimUpdateContext& Context, const FAnim
 	bool bSuccessed;
 	USequenceEvaluatorLibrary::ConvertToSequenceEvaluatorPure(Node, SequenceEvaluator, bSuccessed);
 
-	UAnimSequence* Sequence = MainAnimInstance->bJumpStartedFromMove ? Jump_FromMove : Jump_FromIdle;
+	UAnimSequence* Sequence = GetDesiredJumpSequence();
 	USequenceEvaluatorLibrary::SetSequence(SequenceEvaluator, Sequence);
-	USequenceEvaluatorLibrary::SetExplicitTime(SequenceEvaluator, 0.0f);
 
-	CacheJumpHeightCurveData(Sequence);
+	const float StartTime = Sequence ? FMath::Min(JumpStartTimeOffset, Sequence->GetPlayLength()) : 0.0f;
+	USequenceEvaluatorLibrary::SetExplicitTime(SequenceEvaluator, StartTime);
+
+	CachedFallLoopSequence = nullptr;
+	CachedFallLoopAccumulatedTime = 0.0f;
 }
 
 void UMyAnimLayers::UpdateJumpAnim(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
@@ -222,58 +326,13 @@ void UMyAnimLayers::UpdateJumpAnim(const FAnimUpdateContext& Context, const FAni
 	bool bSuccessed;
 	USequenceEvaluatorLibrary::ConvertToSequenceEvaluatorPure(Node, SequenceEvaluator, bSuccessed);
 
-	if (!bJumpHeightCurveValid)
-	{
-		USequenceEvaluatorLibrary::AdvanceTime(Context, SequenceEvaluator, 1.0f);
-		return;
-	}
-
-	// 상승 중에는 원래 재생 속도를 유지하되 apex 프레임을 넘지 않는다.
-	if (MainAnimInstance->bIsJumping)
-	{
-		USequenceEvaluatorLibrary::AdvanceTime(Context, SequenceEvaluator, 1.0f);
-
-		const float AdvancedTime = USequenceEvaluatorLibrary::GetAccumulatedTime(SequenceEvaluator);
-		if (AdvancedTime > JumpApexTime)
-		{
-			USequenceEvaluatorLibrary::SetExplicitTime(SequenceEvaluator, JumpApexTime);
-		}
-		return;
-	}
-
-	// 하강 중에는 지면까지 남은 거리로 커브의 감소 구간을 역탐색한다
-	if (MainAnimInstance->bIsFalling)
-	{
-		const UAnimSequenceBase* Sequence = USequenceEvaluatorLibrary::GetSequence(SequenceEvaluator);
-		const float CurrentTime = USequenceEvaluatorLibrary::GetAccumulatedTime(SequenceEvaluator);
-		const float TargetHeight = FMath::Max(MainAnimInstance->GroundDistance, 0.0f);
-
-		const float MatchedTime = UMyAnimFunctionLibrary::FindTimeFromMonotonicCurve(
-			Sequence,
-			JumpHeightCurveName,
-			TargetHeight,
-			JumpApexSampleIndex,
-			INDEX_NONE,
-			MainAnimInstance->InitialJumpMaxHeight,
-			JumpApexTime);
-
-		// 지면 거리 노이즈로 시간이 역행하지 않게 하고, apex 이전으로도 돌아가지 않게 한다
-		const float NewTime = FMath::Max3(CurrentTime, JumpApexTime, MatchedTime);
-
-		// 기존 예상 지면보다 높은 지면을 탐지해 시간이 앞으로 건너뛰면 포즈가 튄다.
-		// 시간은 그대로 적용하고 출력 포즈만 inertialization으로 연결한다
-		const float ExplicitTimeDelta = NewTime - CurrentTime;
-		if (MainAnimInstance->bGroundMovedCloser && ExplicitTimeDelta > UE_KINDA_SMALL_NUMBER)
-		{
-			UMyAnimFunctionLibrary::RequestInertialization(Context, 0.2f);
-		}
-		
-		USequenceEvaluatorLibrary::SetExplicitTime(SequenceEvaluator, NewTime);
-		return;
-	}
-
-	// 착지 후
 	USequenceEvaluatorLibrary::AdvanceTime(Context, SequenceEvaluator, 1.0f);
+
+	const UAnimSequenceBase* Sequence = USequenceEvaluatorLibrary::GetSequence(SequenceEvaluator);
+	if (Sequence && USequenceEvaluatorLibrary::GetAccumulatedTime(SequenceEvaluator) >= Sequence->GetPlayLength() - UE_KINDA_SMALL_NUMBER)
+	{
+		MainAnimInstance->NotifyJumpStartEnd();
+	}
 }
 
 void UMyAnimLayers::UpdateFallLoopAnim(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
@@ -418,14 +477,14 @@ UAnimSequence* UMyAnimLayers::GetDesiredTargetLockTurnInPlaceSequence(float Sign
 
 	if (bUse180)
 	{
-		UAnimSequence* Turn180Sequence = bTurnRight ? TargetLockTurnInPlaceRight180 : TargetLockTurnInPlaceLeft180;
+		UAnimSequence* Turn180Sequence = bTurnRight ? TurnInPlace_TargetLock_Right180 : TurnInPlace_TargetLock_Left180;
 		if (Turn180Sequence)
 		{
 			return Turn180Sequence;
 		}
 	}
 
-	return bTurnRight ? TargetLockTurnInPlaceRight90 : TargetLockTurnInPlaceLeft90;
+	return bTurnRight ? TurnInPlace_TargetLock_Right90 : TurnInPlace_TargetLock_Left90;
 }
 
 UAnimSequence* UMyAnimLayers::GetDesiredHangMoveSequence()
@@ -447,50 +506,26 @@ UAnimSequence* UMyAnimLayers::GetDesiredPivotSequence()
 	}
 }
 
-bool UMyAnimLayers::CacheJumpHeightCurveData(const UAnimSequenceBase* Sequence)
+UAnimSequence* UMyAnimLayers::GetDesiredJumpSequence() const
 {
-	bJumpHeightCurveValid = false;
-	JumpApexTime = 0.0f;
-	JumpApexSampleIndex = INDEX_NONE;
-
-	if (!Sequence)
+	if (!MainAnimInstance->bJumpStartedFromMove)
 	{
-		return false;
+		return Jump_FromIdle;
 	}
 
-	FAnimCurveBufferAccess BufferAccess(Sequence, JumpHeightCurveName);
-	if (!BufferAccess.IsValid())
+	if (!MainAnimInstance->TargetLockContext.bIsTargetLocked)
 	{
-		return false;
+		return Jump_FromMove;
 	}
 
-	const int32 NumSamples = BufferAccess.GetNumSamples();
-	if (NumSamples < 2)
-	{
-		return false;
-	}
+	const FVector& LocalVelocity = MainAnimInstance->LocalVelocity;
+	const float Direction = LocalVelocity.IsNearlyZero() ? 0.0f :
+		FMath::RadiansToDegrees(FMath::Atan2(LocalVelocity.Y, LocalVelocity.X));
 
-	int32 MaxIndex = 0;
-	float MaxValue = BufferAccess.GetValue(0);
-	for (int32 Index = 1; Index < NumSamples; ++Index)
-	{
-		const float Value = BufferAccess.GetValue(Index);
-		if (Value > MaxValue)
-		{
-			MaxValue = Value;
-			MaxIndex = Index;
-		}
-	}
+	UAnimSequence* Sequences[4] = {Jump_TargetLock_Fwd, Jump_TargetLock_Right, Jump_TargetLock_Bwd, Jump_TargetLock_Left };
 
-	if (MaxIndex >= NumSamples - 1 || BufferAccess.GetValue(NumSamples - 1) >= MaxValue)
-	{
-		return false;
-	}
-
-	JumpApexSampleIndex = MaxIndex;
-	JumpApexTime = BufferAccess.GetTime(MaxIndex);
-	bJumpHeightCurveValid = true;
-	return true;
+	const int32 SectorIndex = (FMath::RoundToInt(FRotator::NormalizeAxis(Direction) / 90.0f) + 4) % 4;
+	return Sequences[SectorIndex] ? Sequences[SectorIndex] : Jump_FromMove.Get();
 }
 
 bool UMyAnimLayers::CacheFallLandDistanceCurveData()

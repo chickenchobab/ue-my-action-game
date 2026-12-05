@@ -8,6 +8,7 @@
 #include "Combat/MyCombatComponent.h"
 #include "Attributes/MyHealthComponent.h"
 #include "Attributes/MyStatsComponent.h"
+#include "Attributes/MyGameplayTags.h"
 #include "GameMode/MyGameMode.h"
 #include "Engine/AssetManager.h"
 #include "Items/MyWeapon.h"
@@ -112,6 +113,11 @@ bool AMyCharacter::HasAnyMatchingGameplayTags(const FGameplayTagContainer& TagCo
 
 void AMyCharacter::ReceiveHit(const FHitReceiveContext& HitContext)
 {
+	if (!GetCharacterMovement()->IsMovingOnGround())
+	{
+		return;
+	}
+
 	FVector DirectionToHitSource = -HitContext.ImpactDirection.GetSafeNormal2D();
 	if (DirectionToHitSource.IsNearlyZero() && IsValid(HitContext.Instigator))
 	{
@@ -126,28 +132,39 @@ void AMyCharacter::ReceiveHit(const FHitReceiveContext& HitContext)
 	const FVector CharacterForward = GetActorForwardVector().GetSafeNormal2D();
 	const float ForwardDot = FVector::DotProduct(CharacterForward, DirectionToHitSource);
 
-	// modified: 좌우 전용 에셋이 없으므로 피격 원점이 캐릭터의 전방 반구에 있는지만 판정한다.
-	UAnimMontage* HitReactionMontage = ForwardDot >= 0.0f ? HitReactionFrontMontage.Get() : HitReactionBackMontage.Get();
+	const FVector CharacterRight = GetActorRightVector().GetSafeNormal2D();
+	const float RightDot = FVector::DotProduct(CharacterRight, DirectionToHitSource);
 
-	// modified: 기존 네 방향 판정 로직을 보존한다.
-	// const FVector CharacterRight = GetActorRightVector().GetSafeNormal2D();
-	// const float RightDot = FVector::DotProduct(CharacterRight, DirectionToHitSource);
-	//
-	// UAnimMontage* HitReactionMontage = nullptr;
-	// if (FMath::Abs(ForwardDot) >= FMath::Abs(RightDot))
-	// {
-	// 	HitReactionMontage = ForwardDot >= 0.0f ? HitReactionFrontMontage.Get() : HitReactionBackMontage.Get();
-	// }
-	// else
-	// {
-	// 	HitReactionMontage = RightDot >= 0.0f ? HitReactionRightMontage.Get() : HitReactionLeftMontage.Get();
-	// }
+	UAnimMontage* HitReactionMontage = ForwardDot >= 0.0f ? HitReactionFrontMontage.Get() : HitReactionBackMontage.Get();
+	if (FMath::Abs(RightDot) > FMath::Abs(ForwardDot))
+	{
+		UAnimMontage* SideMontage = RightDot >= 0.0f ? HitReactionRightMontage.Get() : HitReactionLeftMontage.Get();
+		if (SideMontage)
+		{
+			HitReactionMontage = SideMontage;
+		}
+	}
 
 	UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
-	if (AnimInstance && HitReactionMontage)
+	if (!AnimInstance || !HitReactionMontage)
 	{
-		AnimInstance->Montage_Play(HitReactionMontage);
+		return;
 	}
+
+	if (AnimInstance->Montage_Play(HitReactionMontage) <= 0.0f)
+	{
+		return;
+	}
+
+	AddStatusTag(MyGameplayTags::Status_Channeling);
+
+	FOnMontageBlendingOutStarted BlendingOutDelegate = FOnMontageBlendingOutStarted::CreateUObject(this, &ThisClass::OnHitReactionMontageBlendingOut);
+	AnimInstance->Montage_SetBlendingOutDelegate(BlendingOutDelegate, HitReactionMontage);
+}
+
+void AMyCharacter::OnHitReactionMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted)
+{
+	RemoveStatusTag(MyGameplayTags::Status_Channeling);
 }
 
 void AMyCharacter::BeginPlay()

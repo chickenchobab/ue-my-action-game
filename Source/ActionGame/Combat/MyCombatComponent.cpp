@@ -48,7 +48,7 @@ void UMyCombatComponent::EquipWeapon(AMyWeapon* Weapon)
 
 	UnequipCurrentWeapon();
 	CurrentWeapon = Weapon;
-	CurrentWeapon->Equip(Cast<ACharacter>(GetOwner())->GetMesh(), TEXT("WeaponSocket"));
+	CurrentWeapon->Equip(Cast<ACharacter>(GetOwner())->GetMesh());
 	GrantSkillsFromWeapon(CurrentWeapon);
 }
 

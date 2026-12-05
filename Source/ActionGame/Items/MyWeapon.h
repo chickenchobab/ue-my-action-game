@@ -63,7 +63,8 @@ protected:
 	UPROPERTY(VisibleDefaultsOnly)
 	TObjectPtr<UStaticMeshComponent> WeaponMesh;
 
-	FName DefaultAttachedSocket;
+	UPROPERTY(EditDefaultsOnly)
+	FName AttachSocketName;
 
 	UPROPERTY(EditDefaultsOnly)
 	TMap<EWeaponSkillType, TObjectPtr<UMySkillData>> SkillSet;

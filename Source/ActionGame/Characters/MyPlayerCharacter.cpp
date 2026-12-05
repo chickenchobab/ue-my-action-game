@@ -35,6 +35,19 @@ static const FName VaultMoveWarpTarget(TEXT("Vault_Move"));
 static const FName LeftHandBoneName(TEXT("hand_l"));
 static const FName RightHandBoneName(TEXT("hand_r"));
 
+namespace
+{
+	FName GetRollSectionName(float LocalYaw)
+	{
+		static const FName RollSectionNames[8] = {
+			TEXT("F_0"), TEXT("F_R_45"), TEXT("R_90"), TEXT("B_R_45"),
+			TEXT("B_180"), TEXT("B_L_45"), TEXT("L_90"), TEXT("F_L_45") };
+
+		const int32 SectorIndex = (FMath::RoundToInt(FRotator::NormalizeAxis(LocalYaw) / 45.0f) + 8) % 8;
+		return RollSectionNames[SectorIndex];
+	}
+}
+
 AMyPlayerCharacter::AMyPlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
@@ -341,6 +354,14 @@ void AMyPlayerCharacter::DoLook(float Yaw, float Pitch)
 
 void AMyPlayerCharacter::HandleWeaponSkillPressed(const FInputActionInstance& ActionInstance, EWeaponSkillType SkillType)
 {
+	if (UMyStatsComponent* StatsComp = GetStatsComponent())
+	{
+		if (!StatsComp->CanMove())
+		{
+			return;
+		}
+	}
+
 	if (UMyCombatComponent* CombatComp = GetCombatComponent())
 	{
 		const FTargetLockContext& TargetLockContext = GetTargetLockContext();
@@ -411,17 +432,33 @@ void AMyPlayerCharacter::Evade()
 
 bool AMyPlayerCharacter::PlayEvadeMontage(const FVector& EvadeDirection)
 {
-	if (RollMontage == nullptr)
+	const bool bWasRunning = IsSprintActive() && !CachedMovementVector.IsNearlyZero();
+	UAnimMontage* EvadeMontage = bWasRunning ? RollToRunMontage.Get() : RollMontage.Get();
+	if (EvadeMontage == nullptr)
 	{
 		return false;
 	}
 
+	float LocalYaw = 0.0f;
+	const bool bIsTargetLocked = TargetLockComponent != nullptr && TargetLockComponent->IsTargetLocked();
 	if (!EvadeDirection.IsNearlyZero())
 	{
-		SetActorRotation(EvadeDirection.Rotation());
+		if (bIsTargetLocked)
+		{
+			LocalYaw = FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, EvadeDirection.Rotation().Yaw);
+		}
+		else
+		{
+			SetActorRotation(EvadeDirection.Rotation());
+		}
 	}
 
-	UAnimMontage* EvadeMontage = RollMontage; // TODO: Evade montage ¼¼ÆÃ(lock or unlock)
+	const FName SectionName = GetRollSectionName(LocalYaw);
+	if (EvadeMontage->GetSectionIndex(SectionName) == INDEX_NONE)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Evade: section %s not found in %s"), *SectionName.ToString(), *GetNameSafe(EvadeMontage));
+		return false;
+	}
 
 	UAnimInstance* AnimInstance = (GetMesh() != nullptr) ? GetMesh()->GetAnimInstance() : nullptr;
 	if (AnimInstance == nullptr)
@@ -434,6 +471,8 @@ bool AMyPlayerCharacter::PlayEvadeMontage(const FVector& EvadeDirection)
 		UE_LOG(LogTemp, Warning, TEXT("Evade: Montage_Play failed for %s"), *GetNameSafe(EvadeMontage));
 		return false;
 	}
+
+	AnimInstance->Montage_JumpToSection(SectionName, EvadeMontage);
 
 	return true;
 }

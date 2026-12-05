@@ -19,16 +19,6 @@ public:
 		const FBlendSpacePlayerReference& BlendSpacePlayer,
 		const FVector& BlendPosition);
 
-	UFUNCTION(BlueprintPure, Category = "Animation|Curves", meta = (BlueprintThreadSafe))
-	static float FindTimeFromMonotonicCurve(
-		const UAnimSequenceBase* Sequence,
-		FName CurveName,
-		float TargetValue,
-		int32 SearchStartSampleIndex,
-		int32 SearchEndSampleIndex,
-		float CurveValueScale,
-		float MinimumTime);
-
 	UFUNCTION(BlueprintCallable, Category = "Animation|Sequence Evaluator", meta = (BlueprintThreadSafe))
 	static FSequenceEvaluatorReference SetSequenceEvaluatorLooping(
 		const FSequenceEvaluatorReference& SequenceEvaluator,

@@ -20,8 +20,6 @@ static inline void DrawSocketSphere(UWorld* World, FVector Location, float Radiu
 	}
 }
 
-static FName GripSocketName = FName(TEXT("WeaponSocket"));
-
 AMyWeapon::AMyWeapon()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -32,8 +30,6 @@ AMyWeapon::AMyWeapon()
 	WeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	WeaponMesh->SetSimulatePhysics(false);
 
-	DefaultAttachedSocket = GripSocketName;
-
 	PickupCollision = CreateDefaultSubobject<USphereComponent>(TEXT("PickupCollision"));
 	PickupCollision->SetupAttachment(WeaponMesh);
 	PickupCollision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -41,7 +37,11 @@ AMyWeapon::AMyWeapon()
 
 void AMyWeapon::Equip(USceneComponent* NewParent, const FName& OverrideAttachedSocket)
 {
-	const FName& AttachedSocket = (OverrideAttachedSocket != NAME_None) ? OverrideAttachedSocket : DefaultAttachedSocket;
+	const FName& AttachedSocket = (OverrideAttachedSocket != NAME_None) ? OverrideAttachedSocket : AttachSocketName;
+	if (AttachedSocket == NAME_None)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("%s: AttachSocketName is not set."), *GetName());
+	}
 
 	const FAttachmentTransformRules AttachRules(
 		EAttachmentRule::SnapToTarget,
@@ -524,7 +524,7 @@ void AMyWeapon::InitHitCheckContext(const UAnimMontage* Montage)
 		return;
 	}
 
-	const USkeletalMeshSocket* GripSocket = HitCheckContext.OwnerMesh->GetSocketByName(GripSocketName);
+	const USkeletalMeshSocket* GripSocket = HitCheckContext.OwnerMesh->GetSocketByName(AttachSocketName);
 	if (GripSocket == nullptr)
 	{
 		return;

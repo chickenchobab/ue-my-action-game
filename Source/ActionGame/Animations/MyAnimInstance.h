@@ -95,15 +95,13 @@ public:
 	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
 	float GroundDistance = 0.0f;
 	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
-	float InitialJumpMaxHeight = 0.0f;
-	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
 	float ExpectedGroundDistance = 0.0f;
 	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
 	bool bGroundMovedFarther = false;
 	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
-	bool bGroundMovedCloser = false;
-	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
 	bool bFallLandEndNotified = false;
+	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
+	bool bJumpStartEndNotified = false;
 	UPROPERTY(Transient, VisibleDefaultsOnly, BlueprintReadOnly)
 	float VerticalDisplacementSinceLastUpdate = 0.0f;
 
@@ -194,6 +192,7 @@ public:
 
 	FORCEINLINE void NotifyPivotEnd() { bPivotExitNotified = true; }
 	FORCEINLINE void NotifyFallLandEnd() { bFallLandEndNotified = true; }
+	FORCEINLINE void NotifyJumpStartEnd() { bJumpStartEndNotified = true; }
 
 	float ComputeCycleAnimPlayRate(float CharacterSpeed) const;
 

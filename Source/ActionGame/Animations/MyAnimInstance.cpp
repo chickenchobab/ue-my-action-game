@@ -170,7 +170,6 @@ void UMyAnimInstance::UpdateJumpFallData(float DeltaSeconds)
 		bIsFalling = !bIsJumping;
 
 		bGroundMovedFarther = false;
-		bGroundMovedCloser = false;
 
 		if (!bWasInAirLastUpdate)
 		{
@@ -192,7 +191,6 @@ void UMyAnimInstance::UpdateJumpFallData(float DeltaSeconds)
 				else if (GroundDistanceError < -GroundDistanceErrorTolerance)
 				{
 					// 지면이 가까워졌다
-					bGroundMovedCloser = true;
 					ExpectedGroundDistance = GroundDistance;
 				}
 			}
@@ -201,8 +199,6 @@ void UMyAnimInstance::UpdateJumpFallData(float DeltaSeconds)
 	else
 	{
 		bGroundMovedFarther = false;
-		bGroundMovedCloser = false;
-		InitialJumpMaxHeight = 0.0f;
 		ExpectedGroundDistance = 0.0f;
 	}
 
@@ -342,8 +338,15 @@ void UMyAnimInstance::SetupMoveState()
 {
 	StartAngle = 0.0f;
 
-	bNeedsStartState = LocomotionStateLastUpdate != ELocomotionState::Pivot &&
-		!TargetLockContext.bIsTargetLocked;
+	if (TargetLockContext.bIsTargetLocked)
+	{
+		// 락 Start는 정지 상태에서 출발할 때만 재생한다(Walk↔Run 전환 제외)
+		// 회전 목표는 락 대상이 정하므로 StartAngle과 회전 목표는 건드리지 않는다
+		bNeedsStartState = LocomotionStateLastUpdate == ELocomotionState::Idle;
+		return;
+	}
+
+	bNeedsStartState = LocomotionStateLastUpdate != ELocomotionState::Pivot;
 	if (!bNeedsStartState)
 	{
 		return;
@@ -461,7 +464,6 @@ void UMyAnimInstance::SetupIdleState(const FAnimUpdateContext& Context, const FA
 	bNeedsStopState = bWasMoving &&
 		bIsOnGround &&
 		!bHasRootMotion &&
-		!TargetLockContext.bIsTargetLocked &&
 		InputVector.IsNearlyZero();
 }
 
@@ -505,19 +507,16 @@ void UMyAnimInstance::UpdateRunState(const FAnimUpdateContext& Context, const FA
 
 void UMyAnimInstance::SetupJumpState(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
 {
-	// Jump 높이 커브의 환산 스케일
-	InitialJumpMaxHeight = MaxJumpHeight;
-
 	ExpectedGroundDistance = GroundDistance;
 	bGroundMovedFarther = false;
-	bGroundMovedCloser = false;
+
+	bJumpStartEndNotified = false;
 }
 
 void UMyAnimInstance::SetupFallLandState(const FAnimUpdateContext& Context, const FAnimNodeReference& Node)
 {
 	ExpectedGroundDistance = GroundDistance;
 	bGroundMovedFarther = false;
-	bGroundMovedCloser = false;
 
 	bFallLandEndNotified = false;
 }

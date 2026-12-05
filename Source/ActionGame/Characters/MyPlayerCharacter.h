@@ -112,9 +112,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Traversal")
 	TObjectPtr<UAnimMontage> VaultMontage_ToAir;
 	UPROPERTY(EditAnywhere, Category = "Traversal")
-	TArray<TObjectPtr<UAnimMontage>> EvadeSideMontages;
-	UPROPERTY(EditAnywhere, Category = "Traversal")
 	TObjectPtr<UAnimMontage> RollMontage;
+	UPROPERTY(EditAnywhere, Category = "Traversal")
+	TObjectPtr<UAnimMontage> RollToRunMontage;
 
 public:
 

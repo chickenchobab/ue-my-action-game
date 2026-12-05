@@ -51,6 +51,8 @@ private:
 	template <typename TComponent>
 	void LoadAttributes(TComponent* Component, UCurveTable* CurveTable, float Level);
 
+	void OnHitReactionMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted);
+
 private:
 
 	UPROPERTY(VisibleDefaultsOnly)
@@ -74,12 +76,11 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Hit Reaction")
 	TObjectPtr<UAnimMontage> HitReactionBackMontage;
 
-	// modified:
-	// UPROPERTY(EditDefaultsOnly, Category = "Hit Reaction")
-	// TObjectPtr<UAnimMontage> HitReactionLeftMontage;
-	//
-	// UPROPERTY(EditDefaultsOnly, Category = "Hit Reaction")
-	// TObjectPtr<UAnimMontage> HitReactionRightMontage;
+	UPROPERTY(EditDefaultsOnly, Category = "Hit Reaction")
+	TObjectPtr<UAnimMontage> HitReactionLeftMontage;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Hit Reaction")
+	TObjectPtr<UAnimMontage> HitReactionRightMontage;
 
 protected:
 
