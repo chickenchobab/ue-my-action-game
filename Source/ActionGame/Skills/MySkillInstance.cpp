@@ -57,6 +57,12 @@ void UMySkillInstance::TryExecuteSkill(const FInputActionInstance& Instance, con
 		return;
 	}
 
+	if (IsSkillActive())
+	{
+		HandleSkillPressedWhileActive(Instance, MovementVector, LockedTarget);
+		return;
+	}
+
 	if (CanExecuteSkill())
 	{
 		UE_LOG(LogTemp, Display, TEXT("Execute skill"));
@@ -121,11 +127,6 @@ void UMySkillInstance::ExpireExecutionGrant()
 
 bool UMySkillInstance::CanExecuteSkill()
 {
-	if (!bInitialized || !SkillData || !AvatarActor.IsValid())
-	{
-		return false;
-	}
-
 	// TODO: 현재는 PerAvatar만 지원한다
 	if (IsSkillActive())
 	{
@@ -145,7 +146,10 @@ bool UMySkillInstance::CanExecuteSkill()
 			return false;
 		}
 
-		// TODO: Check avatar tags
+		if (!SkillData->CheckAvatarTags(*InstigatorCharacter))
+		{
+			return false;
+		}
 	}
 
 	return true;
@@ -169,6 +173,8 @@ void UMySkillInstance::OnSkillEnd(bool bCanceled)
 	if (ActiveCount == 0)
 	{
 		ActiveMontage.Reset();
+		ActiveMontageInstanceID = INDEX_NONE;
+		bCancelWindowOpen = false;
 	}
 }
 
@@ -182,10 +188,21 @@ bool UMySkillInstance::PlaySkillMontage()
 	return PlaySkillMontage(SkillData->SkillMontages[CurrentMontageIndex]);
 }
 
-bool UMySkillInstance::PlaySkillMontage(UAnimMontage* SkillMontage)
+bool UMySkillInstance::PlaySkillMontage(UAnimMontage* SkillMontage, float BlendInTimeOverride, float StartPosition)
 {
 	UAnimInstance* AnimInstance = GetAnimInstanceFromAvatarActor();
-	if (!AnimInstance || !SkillMontage || AnimInstance->Montage_Play(SkillMontage) <= 0.0f)
+	if (!AnimInstance || !SkillMontage)
+	{
+		return false;
+	}
+
+	FAlphaBlendArgs BlendIn = SkillMontage->GetBlendInArgs();
+	if (BlendInTimeOverride >= 0.0f)
+	{
+		BlendIn.BlendTime = BlendInTimeOverride;
+	}
+
+	if (AnimInstance->Montage_PlayWithBlendIn(SkillMontage, BlendIn, 1.0f, EMontagePlayReturnType::MontageLength, StartPosition) <= 0.0f)
 	{
 		return false;
 	}
@@ -209,6 +226,8 @@ bool UMySkillInstance::PlaySkillMontage(UAnimMontage* SkillMontage)
 	AnimInstance->Montage_SetBlendingOutDelegate(BlendOutDelegate, SkillMontage);
 
 	ActiveMontage = SkillMontage;
+	ActiveMontageInstanceID = MontageInstanceID;
+	bCancelWindowOpen = false;
 	return true;
 }
 
@@ -230,9 +249,11 @@ void UMySkillInstance::StopActiveMontage()
 {
 	UAnimInstance* AnimInstance = GetAnimInstanceFromAvatarActor();
 	UAnimMontage* Montage = ActiveMontage.Get();
+	ActiveMontage.Reset();
+	ActiveMontageInstanceID = INDEX_NONE;
+	bCancelWindowOpen = false;
 	if (!AnimInstance || !Montage)
 	{
-		ActiveMontage.Reset();
 		return;
 	}
 
@@ -242,7 +263,6 @@ void UMySkillInstance::StopActiveMontage()
 	FOnMontageBlendingOutStarted EmptyBlendOutDelegate;
 	AnimInstance->Montage_SetBlendingOutDelegate(EmptyBlendOutDelegate, Montage);
 	AnimInstance->Montage_Stop(0.0f, Montage);
-	ActiveMontage.Reset();
 }
 
 UMyCombatComponent* UMySkillInstance::GetCombatComponentFromAvatarActor() const

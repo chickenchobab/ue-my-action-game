@@ -14,8 +14,9 @@
 bool USkillInstance_Attack::Initialize(UMySkillData* InSkillData, AActor* InAvatarActor, AActor* InSourceItem)
 {
 	const USkillData_Attack* AttackData = Cast<USkillData_Attack>(InSkillData);
-	if (!AttackData || !Cast<AMyWeapon>(InSourceItem) || AttackData->AttackComboWindow <= 0.0f
-		|| AttackData->SkillMontages.IsEmpty() || !AttackData->LungeAttackMontage
+	if (!AttackData || !Cast<AMyWeapon>(InSourceItem)
+		|| AttackData->SkillMontages.IsEmpty()
+		|| !AttackData->LungeAttackMontage
 		|| AttackData->AttackRangeOffset < 0.0f || AttackData->AttackWarpTargetName.IsNone())
 	{
 		return false;
@@ -29,8 +30,7 @@ bool USkillInstance_Attack::Initialize(UMySkillData* InSkillData, AActor* InAvat
 		}
 	}
 
-	bInAttackComboWindow = false;
-	ClearPendingAttackEndState();
+	ResetComboState();
 	return Super::Initialize(InSkillData, InAvatarActor, InSourceItem);
 }
 
@@ -39,51 +39,94 @@ void USkillInstance_Attack::Deinitialize()
 	ClearAttackWarpTarget();
 
 	ResetComboState();
-	ClearPendingAttackEndState();
 	Super::Deinitialize();
-}
-
-bool USkillInstance_Attack::CanExecuteSkill()
-{
-	// 연타에 의해 montage를 준비하기 전에 호출되지 않도록 막는다
-	if (bInAttackComboWindow)
-	{
-		return IsSkillActive();
-	}
-
-	return Super::CanExecuteSkill();
 }
 
 bool USkillInstance_Attack::ExecuteSkill(const FInputActionInstance& Instance, const FVector2D& MovementVector, AActor* LockedTarget)
 {
-	ACharacter* AvatarCharacter = Cast<ACharacter>(AvatarActor.Get());
-	const USkillData_Attack* AttackData = Cast<USkillData_Attack>(SkillData);
-	AMyWeapon* SourceWeapon = Cast<AMyWeapon>(SourceItem.Get());
-	UMyCombatComponent* CombatComponent = GetCombatComponentFromAvatarActor();
-	if (!AvatarCharacter || !AttackData || !SourceWeapon || !CombatComponent || CombatComponent->GetCurrentWeapon() != SourceWeapon)
+	ACharacter* AvatarCharacter = CastChecked<ACharacter>(AvatarActor.Get());
+
+	ResetComboState();
+	ClearAttackWarpTarget();
+
+	const USkillData_Attack* AttackData = CastChecked<USkillData_Attack>(SkillData);
+	float CurrentTargetDistance = 0.0f;
+	float CapsuleContactDistance = 0.0f;
+	const bool bHasCapsuleAttackDistances =
+		IsValid(LockedTarget) &&
+		CalculateCapsuleAttackDistances(AvatarCharacter, LockedTarget, CurrentTargetDistance, CapsuleContactDistance);
+	const float NormalAttackMaxDistance = CapsuleContactDistance + AttackData->AttackRangeOffset;
+	const bool bShouldLunge = bHasCapsuleAttackDistances && CurrentTargetDistance > NormalAttackMaxDistance;
+	UAnimMontage* AttackMontage = bShouldLunge
+		? AttackData->LungeAttackMontage
+		: AttackData->SkillMontages[0];
+
+	if (!ApplyAttackFacing(AvatarCharacter, MovementVector, LockedTarget))
 	{
 		return false;
 	}
 
-	bInAttackComboWindow = false;
-	AvatarCharacter->GetWorld()->GetTimerManager().ClearTimer(ComboWindowTimerHandle);
-	ClearAttackWarpTarget();
+	return PlayAttackMove(AttackMontage, 0, LockedTarget, -1.0f, 0.0f);
+}
 
-	const bool bHasLockedTarget = IsValid(LockedTarget);
-	float CurrentTargetDistance = 0.0f;
-	float CapsuleContactDistance = 0.0f;
-	const bool bHasCapsuleAttackDistances = 
-		bHasLockedTarget &&
-		CalculateCapsuleAttackDistances(AvatarCharacter, LockedTarget, CurrentTargetDistance, CapsuleContactDistance);
-	const float NormalAttackMaxDistance = CapsuleContactDistance + AttackData->AttackRangeOffset;
-	const bool bShouldLunge = bHasCapsuleAttackDistances && CurrentTargetDistance > NormalAttackMaxDistance;
-
-	if (bShouldLunge)
+void USkillInstance_Attack::HandleSkillPressedWhileActive(const FInputActionInstance& Instance, const FVector2D& MovementVector, AActor* LockedTarget)
+{
+	const AMyCharacter* AvatarCharacter = Cast<AMyCharacter>(AvatarActor.Get());
+	if (AvatarCharacter && !SkillData->CheckAvatarTags(*AvatarCharacter))
 	{
-		ResetComboState();
+		return;
 	}
 
-	if (bHasLockedTarget)
+	const USkillData_Attack* AttackData = CastChecked<USkillData_Attack>(SkillData);
+
+	if (ComboInputBuffer.bInputOpen)
+	{
+		if (!ComboInputBuffer.bBranchPassed)
+		{
+			ComboInputBuffer.bBuffered = true;
+			ComboInputBuffer.LockedTarget = LockedTarget;
+			ComboInputBuffer.MovementVector = MovementVector;
+			return;
+		}
+
+		AdvanceCombo(CurrentMontageIndex + 1, MovementVector, LockedTarget, AttackData->ComboLateBlendInTime, 0.0f);
+		return;
+	}
+
+	if (bCancelWindowOpen)
+	{
+		AdvanceCombo(0, MovementVector, LockedTarget, AttackData->ComboLateBlendInTime, 0.0f);
+	}
+}
+
+void USkillInstance_Attack::SetComboInputOpen(bool bOpen)
+{
+	if (!bOpen)
+	{
+		ComboInputBuffer.Reset();
+		return;
+	}
+
+	ComboInputBuffer.bInputOpen = true;
+}
+
+void USkillInstance_Attack::OnComboBranch(float StartPosition)
+{
+	ComboInputBuffer.bBranchPassed = true;
+	if (!ComboInputBuffer.bBuffered)
+	{
+		return;
+	}
+
+	const FVector2D MovementVector = ComboInputBuffer.MovementVector;
+	AActor* LockedTarget = ComboInputBuffer.LockedTarget.Get();
+	ComboInputBuffer.Reset();
+	AdvanceCombo(CurrentMontageIndex + 1, MovementVector, LockedTarget, 0.0f, StartPosition);
+}
+
+bool USkillInstance_Attack::ApplyAttackFacing(ACharacter* AvatarCharacter, const FVector2D& MovementVector, AActor* LockedTarget) const
+{
+	if (IsValid(LockedTarget))
 	{
 		FVector DesiredLookAtVector = LockedTarget->GetActorLocation() - AvatarCharacter->GetActorLocation();
 		DesiredLookAtVector.Z = 0.0f;
@@ -92,8 +135,10 @@ bool USkillInstance_Attack::ExecuteSkill(const FInputActionInstance& Instance, c
 			const FRotator DesiredRotation = FRotationMatrix::MakeFromXZ(DesiredLookAtVector, AvatarCharacter->GetActorUpVector()).Rotator();
 			AvatarCharacter->SetActorRotation(DesiredRotation);
 		}
+		return true;
 	}
-	else if (!MovementVector.IsNearlyZero())
+
+	if (!MovementVector.IsNearlyZero())
 	{
 		AController* AvatarController = AvatarCharacter->GetController();
 		if (!AvatarController)
@@ -111,15 +156,29 @@ bool USkillInstance_Attack::ExecuteSkill(const FInputActionInstance& Instance, c
 		AvatarCharacter->SetActorRotation(DesiredRotation);
 	}
 
-	UAnimMontage* AttackMontage = bShouldLunge
-		? AttackData->LungeAttackMontage
-		: AttackData->SkillMontages[CurrentMontageIndex];
-	if (!PlaySkillMontage(AttackMontage))
+	return true;
+}
+
+bool USkillInstance_Attack::PlayAttackMove(UAnimMontage* AttackMontage, int32 MoveIndex, AActor* LockedTarget, float BlendInTimeOverride, float StartPosition)
+{
+	ACharacter* AvatarCharacter = CastChecked<ACharacter>(AvatarActor.Get());
+	AMyWeapon* SourceWeapon = Cast<AMyWeapon>(SourceItem.Get());
+	if (!SourceWeapon)
 	{
 		return false;
 	}
 
-	if (bHasCapsuleAttackDistances)
+	if (!PlaySkillMontage(AttackMontage, BlendInTimeOverride, StartPosition))
+	{
+		return false;
+	}
+
+	CurrentMontageIndex = MoveIndex;
+	ComboInputBuffer.Reset();
+
+	float CurrentTargetDistance = 0.0f;
+	float CapsuleContactDistance = 0.0f;
+	if (IsValid(LockedTarget) && CalculateCapsuleAttackDistances(AvatarCharacter, LockedTarget, CurrentTargetDistance, CapsuleContactDistance))
 	{
 		const float WarpStopDistance = FMath::Min(CurrentTargetDistance, CapsuleContactDistance);
 		if (!SetupAttackWarpTarget(AvatarCharacter, LockedTarget, WarpStopDistance))
@@ -128,8 +187,32 @@ bool USkillInstance_Attack::ExecuteSkill(const FInputActionInstance& Instance, c
 			return false;
 		}
 	}
+	else
+	{
+		ClearAttackWarpTarget();
+	}
 
 	SourceWeapon->InitWeaponForAttack(this, AttackMontage);
+	return true;
+}
+
+bool USkillInstance_Attack::AdvanceCombo(int32 NextMoveIndex, const FVector2D& MovementVector, AActor* LockedTarget, float BlendInTime, float StartPosition)
+{
+	ACharacter* AvatarCharacter = CastChecked<ACharacter>(AvatarActor.Get());
+	const USkillData_Attack* AttackData = CastChecked<USkillData_Attack>(SkillData);
+	if (!AttackData->SkillMontages.IsValidIndex(NextMoveIndex)
+		|| !ApplyAttackFacing(AvatarCharacter, MovementVector, LockedTarget))
+	{
+		return false;
+	}
+
+	++ActiveCount;
+	if (!PlayAttackMove(AttackData->SkillMontages[NextMoveIndex], NextMoveIndex, LockedTarget, BlendInTime, StartPosition))
+	{
+		--ActiveCount;
+		return false;
+	}
+
 	return true;
 }
 
@@ -137,34 +220,20 @@ void USkillInstance_Attack::OnSkillEnd(bool bCanceled)
 {
 	if (bCanceled)
 	{
-		ResetComboState();
 		ClearAttackWarpTarget();
-		ClearPendingAttackEndState();
 	}
 
 	Super::OnSkillEnd(bCanceled);
+
+	if (!IsSkillActive())
+	{
+		ResetComboState();
+	}
 }
 
 void USkillInstance_Attack::OnSkillMontageEnded(UAnimMontage* Montage, bool bInterrupted, int32 MontageInstanceID)
 {
-	if (PendingAttackEndMontageInstanceIDs.Contains(MontageInstanceID))
-	{
-		const bool bAdvancesAttackCombo =
-			PendingComboPolicyMontageInstanceID == MontageInstanceID && bPendingAttackAdvancesCombo;
-
-		if (AMyWeapon* SourceWeapon = Cast<AMyWeapon>(SourceItem.Get()))
-		{
-			SourceWeapon->OnAttackEnd(MontageInstanceID, bAdvancesAttackCombo);
-		}
-
-		// 무기가 이미 활성 스킬 참조를 해제한 경우에도 종료 처리를 보장한다.
-		if (PendingAttackEndMontageInstanceIDs.Contains(MontageInstanceID))
-		{
-			OnAttackEnd(MontageInstanceID, bAdvancesAttackCombo);
-		}
-	}
-
-	if (Montage == ActiveMontage.Get())
+	if (MontageInstanceID == ActiveMontageInstanceID)
 	{
 		ClearAttackWarpTarget();
 	}
@@ -174,67 +243,6 @@ void USkillInstance_Attack::OnSkillMontageEnded(UAnimMontage* Montage, bool bInt
 
 void USkillInstance_Attack::OnSkillMontageBlendingOutStarted(UAnimMontage* Montage, bool bInterrupted)
 {
-}
-
-void USkillInstance_Attack::RegisterPendingAttackEnd(int32 MontageInstanceID, bool bAdvancesAttackCombo)
-{
-	if (MontageInstanceID == INDEX_NONE)
-	{
-		return;
-	}
-
-	PendingAttackEndMontageInstanceIDs.Add(MontageInstanceID);
-	PendingComboPolicyMontageInstanceID = MontageInstanceID;
-	bPendingAttackAdvancesCombo = bAdvancesAttackCombo;
-}
-
-void USkillInstance_Attack::OnAttackEnd(int32 MontageInstanceID, bool bAdvancesAttackCombo)
-{
-	if (PendingAttackEndMontageInstanceIDs.Remove(MontageInstanceID) == 0)
-	{
-		return;
-	}
-
-	if (PendingComboPolicyMontageInstanceID == MontageInstanceID)
-	{
-		PendingComboPolicyMontageInstanceID = INDEX_NONE;
-		bPendingAttackAdvancesCombo = false;
-	}
-
-	UE_LOG(LogTemp, Display, TEXT("Attack end"));
-	if (!bAdvancesAttackCombo)
-	{
-		return;
-	}
-
-	const USkillData_Attack* AttackData = Cast<USkillData_Attack>(SkillData);
-	if (!AvatarActor.IsValid() || !AttackData || !AttackData->SkillMontages.IsValidIndex(CurrentMontageIndex))
-	{
-		return;
-	}
-
-	if (CurrentMontageIndex == AttackData->SkillMontages.Num() - 1)
-	{
-		CurrentMontageIndex = 0;
-	}
-	else
-	{
-		CurrentMontageIndex = CurrentMontageIndex + 1;
-		bInAttackComboWindow = true;
-
-		AvatarActor.Get()->GetWorld()->GetTimerManager().SetTimer(
-			ComboWindowTimerHandle,
-			this,
-			&ThisClass::OnComboWindowExpired,
-			AttackData->AttackComboWindow,
-			false
-		);
-	}
-}
-
-void USkillInstance_Attack::OnComboWindowExpired()
-{
-	ResetComboState();
 }
 
 bool USkillInstance_Attack::CalculateCapsuleAttackDistances(const ACharacter* AvatarCharacter, const AActor* TargetActor,
@@ -294,22 +302,10 @@ void USkillInstance_Attack::ClearAttackWarpTarget()
 	}
 }
 
-void USkillInstance_Attack::ClearPendingAttackEndState()
-{
-	PendingAttackEndMontageInstanceIDs.Reset();
-	PendingComboPolicyMontageInstanceID = INDEX_NONE;
-	bPendingAttackAdvancesCombo = false;
-}
-
 void USkillInstance_Attack::ResetComboState()
 {
-	if (AvatarActor.IsValid())
-	{
-		AvatarActor.Get()->GetWorld()->GetTimerManager().ClearTimer(ComboWindowTimerHandle);
-	}
-
 	CurrentMontageIndex = 0;
-	bInAttackComboWindow = false;
+	ComboInputBuffer.Reset();
 }
 
 void USkillInstance_Attack::OnAttackHit(AActor* Instigator, AActor* TargetActor, const FVector& ImpactPoint)

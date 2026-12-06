@@ -42,6 +42,7 @@ public:
 	void OnWeaponSkillReleased(const FInputActionInstance& ActionInstance, EWeaponSkillType SkillType, const FVector2D& MovementVector);
 
 	UMySkillInstance* FindSkillInstance(UMySkillData* SkillData) const;
+	UMySkillInstance* FindSkillInstanceByMontageInstanceID(int32 MontageInstanceID) const;
 
 protected:
 

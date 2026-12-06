@@ -33,6 +33,8 @@ public:
 
 	FORCEINLINE bool IsSkillActive() const { return ActiveCount > 0; }
 	FORCEINLINE bool IsInitialized() const { return bInitialized; }
+	FORCEINLINE int32 GetActiveMontageInstanceID() const { return ActiveMontageInstanceID; }
+	FORCEINLINE void SetCancelWindowOpen(bool bOpen) { bCancelWindowOpen = bOpen; }
 
 	// TODO: for combo skill
 	void EnableExecution(float Duration);
@@ -42,10 +44,11 @@ protected:
 	virtual bool CanExecuteSkill();
 	virtual void CommitCostsAndCooldown();
 	virtual bool ExecuteSkill(const FInputActionInstance& Instance, const FVector2D& MovementVector, AActor* LockedTarget) { return false; }
+	virtual void HandleSkillPressedWhileActive(const FInputActionInstance& Instance, const FVector2D& MovementVector, AActor* LockedTarget) {}
 	virtual void OnSkillEnd(bool bCanceled);
 
 	bool PlaySkillMontage();
-	bool PlaySkillMontage(UAnimMontage* SkillMontage);
+	bool PlaySkillMontage(UAnimMontage* SkillMontage, float BlendInTimeOverride = -1.0f, float StartPosition = 0.0f);
 	virtual void OnSkillMontageEnded(UAnimMontage* Montage, bool bInterrupted, int32 MontageInstanceID) {}
 	virtual void OnSkillMontageBlendingOutStarted(UAnimMontage* Montage, bool bInterrupted) {}
 
@@ -70,6 +73,8 @@ protected:
 	UPROPERTY(Transient)
 	TWeakObjectPtr<UAnimMontage> ActiveMontage;
 
+	int32 ActiveMontageInstanceID = INDEX_NONE;
+
 	TArray<FTimerHandle> ExecutionGrantTimerHandles;
 
 	int32 CurrentMontageIndex = 0;
@@ -79,4 +84,6 @@ protected:
 	uint32 ActiveCount = 0;
 
 	bool bInitialized = false;
+
+	bool bCancelWindowOpen = false;
 };

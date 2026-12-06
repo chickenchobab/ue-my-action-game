@@ -143,6 +143,7 @@ bool UMyStatsComponent::CanMove() const
 	if (Tags.IsEmpty())
 	{
 		Tags.AddTag(MyGameplayTags::Status_Channeling);
+		Tags.AddTag(MyGameplayTags::Status_Attacking);
 	}
 	return !HasAnyMatchingGameplayTags(Tags);
 }

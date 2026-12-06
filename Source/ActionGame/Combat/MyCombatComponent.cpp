@@ -208,6 +208,25 @@ UMySkillInstance* UMyCombatComponent::FindSkillInstance(UMySkillData* SkillData)
 	return SkillInstances.FindRef(SkillData);
 }
 
+UMySkillInstance* UMyCombatComponent::FindSkillInstanceByMontageInstanceID(int32 MontageInstanceID) const
+{
+	if (MontageInstanceID == INDEX_NONE)
+	{
+		return nullptr;
+	}
+
+	for (const TPair<TObjectPtr<UMySkillData>, TObjectPtr<UMySkillInstance>>& KVP : SkillInstances)
+	{
+		UMySkillInstance* SkillInstance = KVP.Value;
+		if (SkillInstance && SkillInstance->IsSkillActive() && SkillInstance->GetActiveMontageInstanceID() == MontageInstanceID)
+		{
+			return SkillInstance;
+		}
+	}
+
+	return nullptr;
+}
+
 void UMyCombatComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	UnequipCurrentWeapon();

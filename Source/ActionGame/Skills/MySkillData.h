@@ -20,6 +20,7 @@ class UMySkillInstance;
 class UInputAction;
 struct FInputActionInstance;
 class UEnhancedPlayerInput;
+class IGameplayTagAssetInterface;
 
 USTRUCT(BlueprintType)
 struct FComboLinkOption
@@ -89,6 +90,7 @@ public:
 public:
 
 	TSubclassOf<UMySkillInstance> GetInstanceClass() const;
+	bool CheckAvatarTags(const IGameplayTagAssetInterface& Avatar) const;
 	virtual bool IsInstanceClassCompatible(TSubclassOf<UMySkillInstance> InstanceClass) const;
 
 protected:

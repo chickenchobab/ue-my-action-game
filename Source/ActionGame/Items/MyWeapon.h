@@ -45,8 +45,8 @@ public:
 	virtual void UnEquip();
 
 	void InitWeaponForAttack(USkillInstance_Attack* Skill, const UAnimMontage* SkillMontage);
-	void OnAttackBegin(int32 MontageInstanceID, bool bAdvancesAttackCombo);
-	void OnAttackEnd(int32 MontageInstanceID, bool bAdvancesAttackCombo);
+	void OnAttackBegin(int32 MontageInstanceID);
+	void OnAttackEnd(int32 MontageInstanceID);
 
 	FORCEINLINE UMySkillData* GetSkillData(EWeaponSkillType SkillType) const { return SkillSet.FindRef(SkillType); }
 	FORCEINLINE const TMap<EWeaponSkillType, TObjectPtr<UMySkillData>>& GetSkillSet() const { return SkillSet; }
@@ -99,6 +99,7 @@ private:
 		const UAnimMontage* Montage = nullptr;
 		const UAnimSequence* AnimSequence = nullptr;
 		const FAnimMontageInstance* MontageInstance = nullptr;
+		int32 MontageInstanceID = INDEX_NONE;
 
 		USkeletalMeshComponent* OwnerMesh = nullptr;
 		FTransform OwnerMeshTransformLastFrame;

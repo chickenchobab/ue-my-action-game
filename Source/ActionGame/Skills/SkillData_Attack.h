@@ -17,8 +17,8 @@ class ACTIONGAME_API USkillData_Attack : public UMySkillData
 
 public:
 
-	UPROPERTY(EditDefaultsOnly)
-	float AttackComboWindow = 2.0f;
+	UPROPERTY(EditDefaultsOnly, meta = (ClampMin = "0.0"))
+	float ComboLateBlendInTime = 0.1f;
 
 	UPROPERTY(EditDefaultsOnly)
 	TObjectPtr<UAnimMontage> LungeAttackMontage;

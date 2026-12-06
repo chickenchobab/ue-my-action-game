@@ -101,40 +101,31 @@ void AMyWeapon::InitWeaponForAttack(USkillInstance_Attack* Skill, const UAnimMon
 	}
 
 	CurrentActiveSkill = Skill;
+	bIsAttacking = false;
 	InitHitCheckContext(SkillMontage);
 }
 
-void AMyWeapon::OnAttackBegin(int32 MontageInstanceID, bool bAdvancesAttackCombo)
+void AMyWeapon::OnAttackBegin(int32 MontageInstanceID)
 {
-	if (!bIsEquipped)
-	{
-		return;
-	}
-
-	if (USkillInstance_Attack* ActiveSkill = CurrentActiveSkill.Get())
-	{
-		ActiveSkill->RegisterPendingAttackEnd(MontageInstanceID, bAdvancesAttackCombo);
-	}
-
-	if (!HitCheckContext.IsValid())
+	if (!bIsEquipped || HitCheckContext.MontageInstanceID != MontageInstanceID || !HitCheckContext.IsValid())
 	{
 		return;
 	}
 
 	bIsAttacking = true;
+	HitCheckContext.HitResultsThisFrame.Empty();
+	HitCheckContext.SkillHandledActors.Reset();
 	HitCheckContext.OwnerMeshTransformLastFrame = HitCheckContext.OwnerMesh->GetComponentTransform();
 }
 
-void AMyWeapon::OnAttackEnd(int32 MontageInstanceID, bool bAdvancesAttackCombo)
+void AMyWeapon::OnAttackEnd(int32 MontageInstanceID)
 {
-	bIsAttacking = false;
-
-	// 인스턴스가 회수됐을 수 있으므로 유효성을 확인한다
-	if (USkillInstance_Attack* ActiveSkill = CurrentActiveSkill.Get())
+	if (HitCheckContext.MontageInstanceID != MontageInstanceID)
 	{
-		ActiveSkill->OnAttackEnd(MontageInstanceID, bAdvancesAttackCombo);
+		return;
 	}
-	CurrentActiveSkill.Reset();
+
+	bIsAttacking = false;
 }
 
 void AMyWeapon::PostInitializeComponents()
@@ -509,6 +500,7 @@ void AMyWeapon::InitHitCheckContext(const UAnimMontage* Montage)
 	{
 		return;
 	}
+	HitCheckContext.MontageInstanceID = HitCheckContext.MontageInstance->GetInstanceID();
 
 	HitCheckContext.Montage = Montage;
 
@@ -589,6 +581,7 @@ void AMyWeapon::FHitCheckContext::Reset()
 {
 	AnimSequence = nullptr;
 	MontageInstance = nullptr;
+	MontageInstanceID = INDEX_NONE;
 	Montage = nullptr;
 
 	OwnerMesh = nullptr;

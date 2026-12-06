@@ -207,7 +207,7 @@ void AMyPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		{
 			if (const UInputAction* SkillInputAction = GetCombatComponent()->GetWeaponSkillInputAction(SkillType))
 			{
-				EnhancedInputComponent->BindAction(SkillInputAction, ETriggerEvent::Triggered, this, &ThisClass::HandleWeaponSkillPressed, SkillType);
+				EnhancedInputComponent->BindAction(SkillInputAction, ETriggerEvent::Started, this, &ThisClass::HandleWeaponSkillPressed, SkillType);
 				EnhancedInputComponent->BindAction(SkillInputAction, ETriggerEvent::Completed, this, &ThisClass::HandleWeaponSkillReleased, SkillType);
 			}
 		}
@@ -354,14 +354,6 @@ void AMyPlayerCharacter::DoLook(float Yaw, float Pitch)
 
 void AMyPlayerCharacter::HandleWeaponSkillPressed(const FInputActionInstance& ActionInstance, EWeaponSkillType SkillType)
 {
-	if (UMyStatsComponent* StatsComp = GetStatsComponent())
-	{
-		if (!StatsComp->CanMove())
-		{
-			return;
-		}
-	}
-
 	if (UMyCombatComponent* CombatComp = GetCombatComponent())
 	{
 		const FTargetLockContext& TargetLockContext = GetTargetLockContext();
